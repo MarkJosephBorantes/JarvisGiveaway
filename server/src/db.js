@@ -82,6 +82,9 @@ CREATE INDEX IF NOT EXISTS idx_give_date ON giveaways(given_at);
 ALTER TABLE branches    ADD COLUMN IF NOT EXISTS added_by TEXT;
 ALTER TABLE items       ADD COLUMN IF NOT EXISTS added_by TEXT;
 ALTER TABLE allocations ADD COLUMN IF NOT EXISTS added_by TEXT;
+ALTER TABLE customers   ADD COLUMN IF NOT EXISTS added_by TEXT;
+ALTER TABLE customers   ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ;
+ALTER TABLE customers   ALTER COLUMN created_at SET DEFAULT now();
 `;
 
 const STARTER_ITEMS = [
@@ -119,6 +122,16 @@ async function init(retries = 20) {
     const n = await require('./customers').importCustomers(pool);
     if (n) console.log(`Imported ${n} customers from data/customers.csv.`);
   }
+  // Names typed when giving (not from Jarvis) also belong in the customer list
+  await pool.query(`
+    INSERT INTO customers (name, source, added_by, created_at)
+    SELECT DISTINCT ON (k) customer_name, 'Added here', given_by, given_at FROM (
+      SELECT customer_name, given_by, given_at,
+        regexp_replace(lower(customer_name), '[^a-z0-9ñ]+', '', 'g') AS k
+      FROM giveaways) g
+    WHERE length(k) >= 2
+    ORDER BY k, given_at
+    ON CONFLICT (name_key) DO NOTHING`);
 }
 
 module.exports = { pool, init, TZ };

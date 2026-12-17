@@ -460,3 +460,17 @@ input.input-warn { border-color: var(--accent); }
 .user-card small { opacity: .7; }
 .user-card .btn { margin-top: 8px; align-self: flex-start; }
 .user-card .btn { color: inherit; border: 1px solid rgba(255,255,255,.3); padding: 6px 12px; font-size: 13px; }
+
+/* Customers */
+.badge.none { background: var(--line-2); color: var(--muted); }
+.tag-mini.added { background: var(--plum-soft); color: var(--plum); }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 4px 4px; color: var(--ink-2); font-size: 14px; }
+.pager .btns { display: flex; gap: 8px; }
+.row-click { cursor: pointer; }
+.row-click:hover td { background: var(--line-2); }
+.cust-head { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.cust-head div { background: var(--line-2); border-radius: 10px; padding: 10px 12px; }
+.cust-head span { display: block; font-size: 12px; color: var(--muted); }
+.cust-head b { font-size: 14px; }
+.check-line { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-weight: 600; }
+.check-line input { width: auto; }

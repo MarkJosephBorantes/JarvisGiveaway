@@ -6,11 +6,13 @@ import Giveaways from './pages/Giveaways.jsx';
 import Stock from './pages/Stock.jsx';
 import Branches from './pages/Branches.jsx';
 import Items from './pages/Items.jsx';
+import Customers from './pages/Customers.jsx';
 import { store } from './utils.js';
 
 const NAV = [
   { key: 'home', label: 'Home', hint: 'Summary' },
   { key: 'give', label: 'Give to Customer', hint: 'Record a giveaway' },
+  { key: 'customers', label: 'Customers', hint: 'Who received what' },
   { key: 'stock', label: 'Branch Stock', hint: 'Send & check items' },
   { key: 'branches', label: 'Branches', hint: 'Your branches' },
   { key: 'items', label: 'Items', hint: 'Giveaway items' },
@@ -82,6 +84,7 @@ function Main({ user, onLogout }) {
       <main className="main">
         {page === 'home' && <Dashboard {...props} />}
         {page === 'give' && <Giveaways {...props} />}
+        {page === 'customers' && <Customers {...props} />}
         {page === 'stock' && <Stock {...props} />}
         {page === 'branches' && <Branches {...props} />}
         {page === 'items' && <Items {...props} />}

@@ -23,6 +23,7 @@ const toInt = (v) => {
 const clean = (v) => (typeof v === 'string' ? v.trim() : v) || null;
 // Name of the signed-in worker who is adding the record
 const addedBy = (req) => req.user.full_name;
+const nameKeyOf = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9ñ]+/g, '');
 const localDate = (col) => `(${col} AT TIME ZONE '${TZ}')::date`;
 
 const REMAINING_SQL = `
@@ -190,6 +191,92 @@ app.get('/api/customers/count', wrap(async (req, res) => {
   res.json((await pool.query('SELECT COUNT(*)::int AS n FROM customers')).rows[0]);
 }));
 
+// Giveaway summary per customer (matched by name, same rule as the anti multi-giveaway check)
+const GIVEN_CTE = `
+  WITH g AS (
+    SELECT regexp_replace(lower(g.customer_name), '[^a-z0-9ñ]+', '', 'g') AS k,
+      MAX(g.given_at) AS last_given, SUM(g.quantity)::int AS items_given,
+      (array_agg(b.name ORDER BY g.given_at DESC))[1] AS given_branch
+    FROM giveaways g JOIN branches b ON b.id=g.branch_id
+    GROUP BY 1)`;
+
+// Customer list: search + filter + 50 per page
+app.get('/api/customers', wrap(async (req, res) => {
+  const PAGE = 50;
+  const page = Math.max(1, toInt(req.query.page) || 1);
+  const status = String(req.query.status || 'all');
+  const params = [];
+  const p = (v) => { params.push(v); return `$${params.length}`; };
+  const where = [];
+  const words = String(req.query.q || '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 6);
+  for (const w of words) {
+    const n = p(`%${w}%`);
+    where.push(`(c.name_key LIKE ${n} OR lower(COALESCE(c.address,'')) LIKE ${n})`);
+  }
+  if (status === 'received') where.push('g.k IS NOT NULL');
+  if (status === 'not_received') where.push('g.k IS NULL');
+  if (status === 'blacklisted') where.push('c.blacklisted');
+  if (status === 'added') where.push(`c.source = 'Added here'`);
+  const order = status === 'received' ? 'g.last_given DESC, c.name_key'
+    : status === 'added' ? 'c.created_at DESC NULLS LAST, c.name_key'
+    : 'c.name_key, c.name';
+  const W = where.length ? 'WHERE ' + where.join(' AND ') : '';
+
+  const { rows } = await pool.query(`${GIVEN_CTE}
+    SELECT c.id, c.name, c.address, c.source, c.blacklisted, c.sales,
+      to_char(c.last_sale, 'YYYY-MM-DD') AS last_sale, c.added_by, c.created_at,
+      g.last_given, g.items_given, g.given_branch, COUNT(*) OVER()::int AS total
+    FROM customers c LEFT JOIN g ON g.k = c.name_key
+    ${W}
+    ORDER BY ${order}
+    LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}`, params);
+
+  const counts = (await pool.query(`${GIVEN_CTE}
+    SELECT COUNT(*)::int AS all, COUNT(g.k)::int AS received,
+      (COUNT(*) - COUNT(g.k))::int AS not_received,
+      COUNT(*) FILTER (WHERE c.blacklisted)::int AS blacklisted,
+      COUNT(*) FILTER (WHERE c.source = 'Added here')::int AS added
+    FROM customers c LEFT JOIN g ON g.k = c.name_key`)).rows[0];
+
+  res.json({ rows: rows.map(({ total, ...r }) => r), total: rows[0] ? rows[0].total : 0, page, pageSize: PAGE, counts });
+}));
+
+// One customer + every giveaway they received
+app.get('/api/customers/:id(\\d+)', wrap(async (req, res) => {
+  const c = (await pool.query(`
+    SELECT id, name, name_key, address, source, blacklisted, sales, to_char(last_sale, 'YYYY-MM-DD') AS last_sale, added_by, created_at
+    FROM customers WHERE id=$1`, [toInt(req.params.id)])).rows[0];
+  if (!c) throw new HttpError(404, 'Customer not found.');
+  const giveaways = (await pool.query(`
+    SELECT g.id, g.given_at, g.quantity, g.given_by, b.name AS branch_name, i.name AS item_name
+    FROM giveaways g JOIN branches b ON b.id=g.branch_id JOIN items i ON i.id=g.item_id
+    WHERE regexp_replace(lower(g.customer_name), '[^a-z0-9ñ]+', '', 'g') = $1
+    ORDER BY g.given_at DESC, g.id DESC`, [c.name_key])).rows;
+  delete c.name_key;
+  res.json({ ...c, giveaways });
+}));
+
+app.post('/api/customers', wrap(async (req, res) => {
+  const name = clean(req.body.name);
+  if (!name || nameKeyOf(name).length < 2) throw new HttpError(400, "Please type the customer's name.");
+  const { rows } = await pool.query(`
+    INSERT INTO customers (name, address, source, added_by, created_at)
+    VALUES ($1,$2,'Added here',$3,now())
+    ON CONFLICT (name_key) DO NOTHING RETURNING *`,
+    [name, clean(req.body.address), addedBy(req)]);
+  if (!rows[0]) throw new HttpError(409, `${name} is already in the customer list.`);
+  res.status(201).json(rows[0]);
+}));
+
+// Only address and blacklist can change. The name stays, because giveaways are matched by name.
+app.put('/api/customers/:id(\\d+)', wrap(async (req, res) => {
+  const { rows } = await pool.query(
+    'UPDATE customers SET address=$1, blacklisted=$2 WHERE id=$3 RETURNING *',
+    [clean(req.body.address), !!req.body.blacklisted, toInt(req.params.id)]);
+  if (!rows[0]) throw new HttpError(404, 'Customer not found.');
+  res.json(rows[0]);
+}));
+
 /* ---------------- Stock per branch ---------------- */
 app.get('/api/stock', wrap(async (req, res) => {
   const { rows } = await pool.query(`
@@ -306,7 +393,6 @@ app.get('/api/giveaways', wrap(async (req, res) => {
 // One giveaway per customer, in any branch, any day (no exceptions).
 // Several items are saved together in one giveaway.
 // Same customer = same name, ignoring capitals, spaces, dots and dashes (Mark = MARK = MaRk = "mark.").
-const nameKeyOf = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9ñ]+/g, '');
 
 async function findPrevious(db, name) {
   const key = nameKeyOf(name);
@@ -395,6 +481,12 @@ app.post('/api/giveaways', wrap(async (req, res) => {
         [branchId, l.item_id, name, l.quantity, who]
       );
       saved.push(rows[0]);
+    }
+    // a new name typed here is added to the customer list
+    if (nameKeyOf(name).length >= 2) {
+      await client.query(`
+        INSERT INTO customers (name, source, added_by, created_at) VALUES ($1,'Added here',$2,now())
+        ON CONFLICT (name_key) DO NOTHING`, [name, who]);
     }
     await client.query('COMMIT');
     res.status(201).json(saved);

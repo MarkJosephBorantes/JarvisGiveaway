@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+*.sql
+_to_delete/
+server/data/workers.json
+server/data/customers.csv

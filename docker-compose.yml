@@ -1,0 +1,34 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: jarvisgiveaway-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jarvis
+      POSTGRES_PASSWORD: jarvis_giveaway_2026   # change this on your server
+      POSTGRES_DB: jarvisgiveaway
+      TZ: Asia/Manila
+    volumes:
+      - jarvisgiveaway_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jarvis -d jarvisgiveaway"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    container_name: jarvisgiveaway-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 5490
+      APP_TZ: Asia/Manila
+      DATABASE_URL: postgres://jarvis:jarvis_giveaway_2026@db:5432/jarvisgiveaway
+    ports:
+      - "5490:5490"
+
+volumes:
+  jarvisgiveaway_data:

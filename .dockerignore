@@ -1,0 +1,7 @@
+**/node_modules
+**/dist
+**/.env
+.git
+*.sql
+tools
+_to_delete
